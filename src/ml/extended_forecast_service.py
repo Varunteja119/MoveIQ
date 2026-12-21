@@ -1,4 +1,4 @@
-﻿from pathlib import Path
+from pathlib import Path
 
 import joblib
 import duckdb
@@ -73,6 +73,9 @@ class ExtendedForecastService:
 
         self.city_model = joblib.load(CITY_MODEL)
         self.zone_model = joblib.load(ZONE_MODEL)
+        # Keep inference resource usage bounded on the deployed instance.
+        self.city_model.set_params(n_jobs=1)
+        self.zone_model.set_params(n_jobs=1)
 
         self.city_history = pd.read_parquet(CITY_HISTORY)
         self.city_history["pickup_hour"] = pd.to_datetime(
@@ -134,7 +137,7 @@ class ExtendedForecastService:
     def _latest_zone_origin(self):
         """Find the latest complete origin matching six-hour training cadence."""
 
-        con = duckdb.connect()
+        con = duckdb.connect(config={"threads": 1, "memory_limit": "96MB", "preserve_insertion_order": False})
 
         try:
             path = ZONE_HISTORY.resolve().as_posix()
@@ -284,6 +287,7 @@ class ExtendedForecastService:
             ZONE_HISTORY,
             columns=HISTORY_COLUMNS,
             filters=filters,
+            use_threads=False,
         )
 
         history["pickup_hour"] = pd.to_datetime(history["pickup_hour"])
@@ -422,7 +426,7 @@ class ExtendedForecastService:
 
         # Read the complete origin snapshot to establish the full
         # categorical domains, then load the requested historical window.
-        con = duckdb.connect()
+        con = duckdb.connect(config={"threads": 1, "memory_limit": "96MB", "preserve_insertion_order": False})
         try:
             zone_path = ZONE_HISTORY.resolve().as_posix()
             origin_snapshot = con.execute(f"""
