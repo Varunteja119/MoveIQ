@@ -1,4 +1,4 @@
-﻿from pathlib import Path
+from pathlib import Path
 
 import duckdb
 import pandas as pd
@@ -124,9 +124,18 @@ class HistoricalCopilotAnalytics:
             params.append(str(end_date))
 
         if weekdays:
-            values = [str(value).strip() for value in weekdays]
+            names = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+            values = []
+            for value in weekdays:
+                key = str(value).strip().lower()
+                if key in names:
+                    values.append(names.index(key) + 1)
+                elif key in {"1", "2", "3", "4", "5", "6", "7"}:
+                    values.append(int(key))
+                else:
+                    raise ValueError("Weekdays must be ISO numbers 1 (Monday) through 7 (Sunday), or names.")
             placeholders = ", ".join(["?"] * len(values))
-            conditions.append(f"dayname(pickup_date) IN ({placeholders})")
+            conditions.append(f"isodow(pickup_date) IN ({placeholders})")
             params.extend(values)
 
         if hours:
@@ -142,8 +151,8 @@ class HistoricalCopilotAnalytics:
             params.extend(values)
 
         if borough:
-            conditions.append("borough = ?")
-            params.append(str(borough))
+            conditions.append("lower(borough) = lower(?)")
+            params.append(str(borough).strip())
 
         zone_ids = pickup_zone_ids or dropoff_zone_ids
 

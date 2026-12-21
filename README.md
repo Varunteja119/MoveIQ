@@ -14,7 +14,7 @@ MoveIQ helps users explore urban mobility patterns, compare demand across locati
 - **Mobility Analytics:** Explore trip volume, fares, distances, trip duration, revenue, and demand patterns.
 - **Historical Intelligence:** Analyze hourly demand by taxi zone and compare historical periods.
 - **Demand Forecasting:** Generate citywide and taxi-zone-level hourly demand forecasts using trained machine-learning models.
-- **Geospatial Visualization:** Explore pickup demand across NYC taxi zones through an interactive map.
+- **Geospatial Visualization:** Explore date- and borough-filtered historical demand, and replay 24 hourly zone-model predictions on a forecast map. A table fallback remains available when WebGL is unsupported.
 - **AI Analytics Copilot:** Ask questions in natural language and interact with analytical tools through conversational sessions.
 - **Backend API:** Access analytics, forecasting, historical insights, and AI copilot functionality through FastAPI endpoints.
 - **Session Management:** Use Redis-backed infrastructure for conversational session management.
@@ -57,7 +57,7 @@ MoveIQ helps users explore urban mobility patterns, compare demand across locati
                  v               v
            React Frontend    AI Copilot
                                  |
-                              LangGraph
+                              Native tool calling
                                  |
                               Groq API
                                  |
@@ -74,7 +74,7 @@ MoveIQ helps users explore urban mobility patterns, compare demand across locati
 | Data Storage | Parquet |
 | Machine Learning | Scikit-learn, XGBoost |
 | Backend | FastAPI, Uvicorn |
-| Generative AI | LangGraph, Groq API |
+| Generative AI | Groq API, native function calling |
 | Frontend | React, TypeScript, Vite |
 | Geospatial Visualization | MapLibre GL |
 | Session Infrastructure | Redis |
@@ -86,7 +86,7 @@ MoveIQ helps users explore urban mobility patterns, compare demand across locati
 **Primary dataset**
 
 - NYC Taxi & Limousine Commission (TLC) Yellow Taxi trip records.
-- January 2025 trip data powers the primary mobility analytics implementation.
+- Historical zone-hourly aggregates cover January 2024 through September 2026 and represent 123M+ pickup trips. Pickup and drop-off aggregates describe the same underlying trips; do not sum both roles.
 
 **Additional dataset**
 
@@ -193,10 +193,10 @@ The project includes automated tests covering core functionality, including:
 - API endpoints.
 - AI context management and related functionality.
 
-Run the Python test suite with:
+Run the fast, artifact-free CI suite with:
 
 ```powershell
-python -m pytest
+python -m pytest -q tests/test_moveiq_v2.py tests/test_context_budget.py tests/test_weekday_feature_parity.py
 ```
 
 Run frontend linting with:
@@ -205,6 +205,20 @@ Run frontend linting with:
 cd frontend
 pnpm lint
 ```
+
+The remaining historical/model integration checks require the generated local data and model files; see Running with Docker above. CI verifies undefined Python names, the synthetic integration fixture, frontend lint and the production build. It does not deploy to production.
+
+## Copilot evaluation
+
+The benchmark generates 132 historical questions (33 months, four cases each). It compares the selected tool, date filters, exact requested totals, and chart data/category coverage against independent parameterized DuckDB queries over the historical Parquet. It reports per-case latency and pass rates. The default run is 12 cases; start small because the live runner consumes Groq quota and requires Redis plus the local artifacts.
+
+```powershell
+python -m benchmarks.copilot_eval --limit 12
+# Full benchmark, only when ready to use the API quota:
+python -m benchmarks.copilot_eval --all
+```
+
+Results are written locally to `copilot-evaluation.json`. No benchmark scores are claimed until actually measured. This benchmark checks specific historical analytics tasks, not general hallucination or model safety.
 
 ## Future Improvements
 

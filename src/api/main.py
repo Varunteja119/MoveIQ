@@ -286,6 +286,10 @@ def create_app(agent_factory=MoveIQAgent, historical_factory=HistoricalAnalytics
     # FORECASTS
     # ---------------------------------------------------------
 
+    @app.get("/api/v1/forecasts/map", tags=["Forecasts"])
+    def zone_forecast_map(as_of: str | None = None):
+        return run_service(lambda agent: agent.toolbox.get_forecast_map(as_of=as_of))
+
     @app.get("/api/v1/forecasts/citywide", tags=["Forecasts"])
     def citywide_forecast(as_of: str | None = None):
         return run_service(
@@ -519,6 +523,18 @@ def create_app(agent_factory=MoveIQAgent, historical_factory=HistoricalAnalytics
     # ---------------------------------------------------------
     # HISTORICAL ANALYTICS
     # ---------------------------------------------------------
+
+    @app.get("/api/v1/historical/dashboard", tags=["Historical Analytics"])
+    def historical_dashboard(
+        start_date: date | None = None,
+        end_date: date | None = None,
+        location_role: str = Query(default="pickup", pattern="^(pickup|dropoff)$"),
+        borough: str | None = Query(default=None, max_length=40),
+    ):
+        return run_historical_service(lambda service: service.get_dashboard(
+            start_date=start_date, end_date=end_date,
+            location_role=location_role, borough=borough,
+        ))
 
     @app.get(
         "/api/v1/historical/overview",

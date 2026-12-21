@@ -1,4 +1,4 @@
-﻿import math
+import math
 import json
 import os
 import re
@@ -135,6 +135,7 @@ TOOLS = [
                     "start_date": {"type": ["string", "null"]},
                     "end_date": {"type": ["string", "null"]},
                     "weekdays": {
+                        "description": "ISO weekday: Monday=1, Sunday=7.",
                         "type": ["array", "null"],
                         "items": {"type": "integer"}
                     },
@@ -172,6 +173,7 @@ TOOLS = [
                     "start_date": {"type": ["string", "null"]},
                     "end_date": {"type": ["string", "null"]},
                     "weekdays": {
+                        "description": "ISO weekday: Monday=1, Sunday=7.",
                         "type": ["array", "null"],
                         "items": {"type": "integer"}
                     },
@@ -823,33 +825,17 @@ class MoveIQAgent:
                             reverse=True,
                         )
                         peak = ranked[0]
-                        peak_hour = peak.get(x_key, "Unknown")
-
-                        if isinstance(peak_hour, (int, float)) and 0 <= peak_hour <= 23:
-                            peak_hour = f"{int(peak_hour):02d}:00"
-
+                        category = peak.get(x_key, "Unknown")
+                        group = chart.get("metadata", {}).get("group_by", "")
+                        if group == "hour" and isinstance(category, (int, float)):
+                            category = f"{int(category):02d}:00"
+                        value = peak[metric_key]
+                        display = f"{value:,.2f}" if chart.get("metadata", {}).get("metric") in {"fare_revenue", "average_fare"} else f"{value:,.0f}"
                         answer = (
-                            f"{chart.get('title', 'Hourly demand chart')} is ready. "
-                            f"The busiest hour was {peak_hour}, with "
-                            f"{peak[metric_key]:,.0f} {metric_label.lower()}."
+                            f"{chart.get('title', 'Requested chart')} is ready. "
+                            f"The highest value was {category}: {display} "
+                            f"({metric_label})."
                         )
-
-                        if len(ranked) > 1:
-                            other_hours = []
-                            for row in ranked[1:3]:
-                                hour = row.get(x_key, "Unknown")
-                                if isinstance(hour, (int, float)) and 0 <= hour <= 23:
-                                    hour = f"{int(hour):02d}:00"
-                                other_hours.append(str(hour))
-
-                            if other_hours:
-                                answer += (
-                                    " Other high-demand hours were "
-                                    + " and ".join(other_hours)
-                                    + "."
-                                )
-
-                        answer += " The chart shows the hourly demand pattern for the selected period."
 
                 self.messages.append({
                     "role": "assistant",

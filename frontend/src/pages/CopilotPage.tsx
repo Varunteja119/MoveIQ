@@ -1,4 +1,4 @@
-﻿
+
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import ReactECharts from 'echarts-for-react'
@@ -14,10 +14,7 @@ type ChartData = {
     data_key: string
     label: string
   }[]
-  data: {
-    category: string
-    value: number
-  }[]
+  data: Record<string, string | number | null>[]
   metadata?: {
     metric?: string
     group_by?: string
@@ -180,6 +177,7 @@ function CopilotPage() {
           title: {
             text: chart.title,
             left: 'center',
+            textStyle: { color: '#e8f0fa', fontSize: 14 },
           },
           tooltip: {
             trigger: 'item' as const,
@@ -193,8 +191,8 @@ function CopilotPage() {
               type: 'pie' as const,
               radius: '60%',
               data: chart.data.map(item => ({
-                name: item.category,
-                value: item.value,
+                name: String(item[chart.x_key] ?? "Unknown"),
+                value: item[chart.series[0]?.data_key] ?? null,
               })),
             },
           ],
@@ -203,6 +201,7 @@ function CopilotPage() {
           title: {
             text: chart.title,
             left: 'center',
+            textStyle: { color: '#e8f0fa', fontSize: 14 },
           },
           tooltip: {
             trigger: 'axis' as const,
@@ -215,22 +214,22 @@ function CopilotPage() {
           },
           xAxis: {
             type: 'category' as const,
-            data: chart.data.map(item => item.category),
+            data: chart.data.map(item => String(item[chart.x_key] ?? "Unknown")),
             axisLabel: {
-              rotate: chart.data.length > 8 ? 35 : 0,
+              rotate: chart.data.length > 5 ? 35 : 0,
+              interval: chart.data.length <= 8 ? 0 : "auto" as const,
+              color: "#b4c7d8",
             },
           },
           yAxis: {
             type: 'value' as const,
           },
-          series: [
-            {
-              name: chart.series[0]?.label ?? 'Value',
+          series: chart.series.map(series => ({
+              name: series.label,
               type: chart.chart_type,
-              data: chart.data.map(item => item.value),
+              data: chart.data.map(item => item[series.data_key] ?? null),
               smooth: chart.chart_type === 'line',
-            },
-          ],
+            })),
         }
 
     return (

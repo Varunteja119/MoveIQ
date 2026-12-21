@@ -38,7 +38,7 @@ The system combines data engineering, analytical processing, machine learning, g
              v                       v
         React Frontend          AI Copilot
              |                       |
-      +------+------+             LangGraph
+      +------+------+             Native function calling
       |      |      |                 |
       v      v      v              Groq API
    Analytics Map Forecast             |

@@ -596,3 +596,18 @@ h1 span { color: #4bcde5; }
   background: rgba(49, 215, 245, .18);
   border-color: #31d7f5;
 }
+
+/* Shared dynamic filters and accessible map fallback */
+.dashboard-filters { display:flex; flex-wrap:wrap; gap:12px; align-items:end; margin: 0 0 20px; }
+.dashboard-filters label { display:grid; gap:6px; color:#9cb2c5; font-size:12px; flex:1; min-width:130px; }
+.dashboard-filters input, .dashboard-filters select { width:100%; background:#142131; border:1px solid #294156; padding:9px 10px; border-radius:7px; color:#e8f0fa; color-scheme:dark; font:inherit; }
+.dashboard-filters .date-selector { min-height:36px; }
+.zone-map-shell > .date-selector { margin-top:10px; }
+.zone-table-wrap { max-height:340px; overflow:auto; border:1px solid #294156; border-radius:8px; margin-top:12px; }
+.zone-table { width:100%; border-collapse:collapse; font-size:13px; }
+.zone-table th, .zone-table td { text-align:left; padding:10px 12px; border-bottom:1px solid #26394c; }
+.zone-table th { background:#142131; position:sticky; top:0; color:#9cb2c5; }
+.zone-table td:last-child, .zone-table th:last-child { text-align:right; }
+.zone-table td button { background:none; border:0; color:#31d7f5; padding:0; cursor:pointer; text-align:left; font:inherit; }
+.map-error-inline { color:#fca5a5; padding:10px; }
+.metric-value { overflow-wrap:anywhere; }

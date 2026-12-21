@@ -1,4 +1,5 @@
-﻿from pathlib import Path
+from datetime import date, timedelta
+from pathlib import Path
 
 import duckdb
 
@@ -140,6 +141,57 @@ class HistoricalAnalytics:
         """).fetchdf()
 
         return result.to_dict(orient="records")[0]
+
+    def get_dashboard(self, start_date=None, end_date=None, location_role="pickup", borough=None):
+        """One filtered snapshot for the KPI cards and map (never double-count roles)."""
+        coverage = self.get_overview()
+        first = date.fromisoformat(str(coverage["first_date"])[:10])
+        last = date.fromisoformat(str(coverage["last_date"])[:10])
+        end = end_date or last
+        start = start_date or end.replace(day=1)
+        self._validate_filters(location_role, start, end)
+        if start < first or end > last:
+            raise ValueError(f"Date range must be within {first} to {last}.")
+
+        def rankings(begin, finish):
+            where, params = self._conditions(
+                location_role=location_role, start_date=begin, end_date=finish,
+            )
+            if borough:
+                where += " AND lower(borough) = lower(?)"
+                params.append(borough.strip())
+            rows = self.connection.execute(f"""
+                SELECT location_id, zone_name, borough,
+                       SUM(total_trips) AS trip_count,
+                       SUM(valid_fare_trips) AS valid_fare_trips
+                FROM historical_trips WHERE {where}
+                GROUP BY location_id, zone_name, borough
+                ORDER BY trip_count DESC, location_id
+            """, params).fetchall()
+            return [{"location_id": int(i), "zone_name": name or "Unknown",
+                     "borough": b or "Unknown", "trip_count": int(trips or 0),
+                     "valid_fare_trips": int(fares or 0)}
+                    for i, name, b, trips, fares in rows]
+
+        zones = rankings(start, end)
+        trips = sum(z["trip_count"] for z in zones)
+        previous_end = start - timedelta(days=1)
+        previous_start = start - (end - start + timedelta(days=1))
+        previous = None
+        if previous_start >= first:
+            previous = sum(z["trip_count"] for z in rankings(previous_start, previous_end))
+        change = (trips - previous) / previous * 100 if previous else None
+        return {
+            "start_date": start.isoformat(), "end_date": end.isoformat(),
+            "coverage_start": first.isoformat(), "coverage_end": last.isoformat(),
+            "location_role": location_role, "borough": borough,
+            "total_trips": trips, "zone_count": len({z["location_id"] for z in zones}),
+            "valid_fare_trips": sum(z["valid_fare_trips"] for z in zones),
+            "previous_trips": previous, "change_pct": change,
+            "previous_start": previous_start.isoformat() if previous is not None else None,
+            "previous_end": previous_end.isoformat() if previous is not None else None,
+            "zones": zones,
+        }
 
     def get_zone_profile(
         self,

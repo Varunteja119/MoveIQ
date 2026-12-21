@@ -4,6 +4,7 @@ import ReactECharts from 'echarts-for-react'
 import type { EChartsOption } from 'echarts'
 import { Activity, Clock3, TrendingUp, Zap } from 'lucide-react'
 import './ForecastPage.css'
+import ForecastMap from '../components/ForecastMap'
 
 type ForecastPoint = {
   forecast_origin: string
@@ -312,6 +313,7 @@ function ForecastPage() {
           </footer>
         </>
       )}
+      <ForecastMap />
     </div>
   )
 }
