@@ -8,387 +8,128 @@ setWorkerUrl(maplibreWorkerUrl)
 
 type ZoneFeature = {
   type: 'Feature'
-  geometry: {
-    type: 'Polygon' | 'MultiPolygon'
-    coordinates: number[][][] | number[][][][]
-  }
+  geometry: { type: 'Polygon' | 'MultiPolygon'; coordinates: number[][][] | number[][][][] }
   properties: Record<string, unknown>
 }
-
-type ZoneCollection = {
-  type: 'FeatureCollection'
-  features: ZoneFeature[]
-}
-
-type RankingRecord = {
+type ZoneCollection = { type: 'FeatureCollection'; features: ZoneFeature[] }
+export type RankingRecord = {
   location_id: number
   zone_name: string
   borough: string
   trip_count: number
 }
-
-type SelectedZone = {
-  id: number
-  name: string
-  borough: string
-  trips: number
-  rank: number | null
-  hasData: boolean
-}
-
+type ZoneSelection = { id: number; name: string; borough: string }
 type CityMapProps = {
   layer: string
-  onZoneSelect?: (zone: { id: number; name: string; borough: string }) => void
+  rankings: RankingRecord[]
+  period: string
+  loading?: boolean
+  scaleMax?: number
+  onZoneSelect?: (zone: ZoneSelection) => void
   onViewHistorical?: () => void
 }
 
-function CityMap({ layer, onZoneSelect, onViewHistorical }: CityMapProps) {
+function CityMap({ layer, rankings, period, loading, scaleMax, onZoneSelect, onViewHistorical }: CityMapProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const [mapReady, setMapReady] = useState(false)
   const [zones, setZones] = useState<ZoneCollection | null>(null)
-  const [selected, setSelected] = useState<SelectedZone | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [selectedId, setSelectedId] = useState<number | null>(null)
   const [error, setError] = useState('')
+  const [tableOpen, setTableOpen] = useState(false)
+  const forecast = layer === 'Predicted demand'
+  const sorted = [...rankings].sort((a, b) => b.trip_count - a.trip_count || a.location_id - b.location_id)
+  const selected = sorted.find(r => r.location_id === selectedId)
+  const kind = forecast ? 'Predicted pickups' : layer === 'Dropoff demand' ? 'Drop-off trips' : 'Pickup trips'
 
   useEffect(() => {
     if (!containerRef.current) return
-
-    const map = new maplibregl.Map({
-      container: containerRef.current,
-      style: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
-      center: [-73.95, 40.72],
-      zoom: 9,
-      minZoom: 8,
-      maxZoom: 16,
-    })
-
-    mapRef.current = map
-    map.addControl(
-      new maplibregl.NavigationControl({ showCompass: true }),
-      'top-right',
-    )
-
-    map.on('load', () => {
-      setMapReady(true)
-    })
-
-
-    const resizeObserver = new ResizeObserver(() => map.resize())
-    resizeObserver.observe(containerRef.current)
-
-    return () => {
-      resizeObserver.disconnect()
-      map.remove()
-      mapRef.current = null
+    let map: maplibregl.Map | undefined
+    let observer: ResizeObserver | undefined
+    let fallbackTimer: number | undefined
+    try {
+      map = new maplibregl.Map({
+        container: containerRef.current,
+        style: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
+        center: [-73.95, 40.72], zoom: 9, minZoom: 8, maxZoom: 16,
+      })
+      const instance = map
+      mapRef.current = instance
+      instance.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'top-right')
+      instance.on('load', () => {
+        instance.addSource('taxi-zones', { type: 'geojson', data: {type: 'FeatureCollection', features: []} })
+        instance.addLayer({ id: 'zone-fill', type: 'fill', source: 'taxi-zones', paint: {'fill-color': '#254052', 'fill-opacity': .84} })
+        instance.addLayer({ id: 'zone-outline', type: 'line', source: 'taxi-zones', paint: {'line-color': '#83b9d0', 'line-width': .85, 'line-opacity': .68} })
+        instance.fitBounds([[-74.27, 40.49], [-73.68, 40.92]], {padding: 35, duration: 0})
+        setMapReady(true)
+      })
+      instance.on('error', () => {
+        if (!instance.getSource('taxi-zones')) setError('Map tiles unavailable. Use the zone table below.')
+      })
+      observer = new ResizeObserver(() => instance.resize())
+      observer.observe(containerRef.current)
+    } catch {
+      fallbackTimer = window.setTimeout(() => setError('Interactive map unavailable on this browser. Zone data is available below.'), 0)
     }
+    return () => { window.clearTimeout(fallbackTimer); observer?.disconnect(); map?.remove(); mapRef.current = null }
   }, [])
 
   useEffect(() => {
     const controller = new AbortController()
-
-    fetch('/data/nyc-taxi-zones.geojson', { signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) throw new Error('Could not load NYC taxi-zone boundaries.')
-        return response.json() as Promise<ZoneCollection>
-      })
-      .then(setZones)
-      .catch((cause: unknown) => {
-        if (cause instanceof Error && cause.name !== 'AbortError') {
-          setError(cause.message)
-        }
-      })
-
+    fetch('/data/nyc-taxi-zones.geojson', {signal: controller.signal})
+      .then(response => { if (!response.ok) throw new Error('Zone boundaries unavailable.'); return response.json() as Promise<ZoneCollection> })
+      .then(result => { if (!controller.signal.aborted) setZones(result) })
+      .catch(() => { if (!controller.signal.aborted) setError('Zone boundaries unavailable. Use the zone table below.') })
     return () => controller.abort()
   }, [])
 
   useEffect(() => {
     const map = mapRef.current
     if (!map || !mapReady || !zones) return
-
-    const controller = new AbortController()
-    setLoading(true)
-    setError('')
-
-    const kind = layer === 'Dropoff demand' ? 'dropoff' : 'pickup'
-
-    fetch(`/api/v1/analytics/zones?kind=${kind}&limit=300`, {
-      signal: controller.signal,
+    const ranked = [...rankings].sort((a,b) => b.trip_count - a.trip_count || a.location_id - b.location_id)
+    const byId = new Map(ranked.map((r,i) => [r.location_id, {...r, rank: i+1}]))
+    const features = zones.features.map(feature => {
+      const r = byId.get(Number(feature.properties.locationid))
+      return {...feature, properties: {...feature.properties, trip_count: r?.trip_count ?? 0, rank: r?.rank ?? 0, has_data: Boolean(r)}}
     })
-      .then(async (response) => {
-        if (!response.ok) throw new Error('Could not retrieve zone demand from the API.')
-        return response.json() as Promise<{ data: RankingRecord[] }>
-      })
-      .then((payload) => {
-        const rankings = new Map(
-          payload.data.map((record, index) => [
-            Number(record.location_id),
-            { ...record, rank: index + 1 },
-          ]),
-        )
+    const max = Math.max(1, scaleMax ?? 0, ...ranked.map(r => r.trip_count))
+    const source = map.getSource('taxi-zones') as maplibregl.GeoJSONSource
+    source.setData({type:'FeatureCollection', features} as never)
+    map.setPaintProperty('zone-fill', 'fill-color', layer === 'Zone rankings'
+      ? ['case', ['==', ['get','has_data'], false], '#202b38', ['<=',['get','rank'],10], '#27c9e8', ['<=',['get','rank'],25], '#287fa8', '#254052']
+      : ['case', ['==',['get','has_data'],false], '#202b38', ['interpolate',['linear'],['get','trip_count'],0,'#142536',max*.15,'#15506a',max*.4,'#147e9b',max*.7,'#22b8d2',max,'#9bf2ff']])
+    const click = (event: maplibregl.MapLayerMouseEvent) => {
+      const id = Number(event.features?.[0]?.properties?.locationid)
+      const record = byId.get(id)
+      if (!record) return
+      setSelectedId(id)
+      onZoneSelect?.({id, name:record.zone_name, borough:record.borough})
+    }
+    map.on('click','zone-fill',click)
+    return () => { map.off('click','zone-fill',click) }
+  }, [layer, rankings, mapReady, zones, scaleMax, onZoneSelect])
 
-        const features = zones.features.map((feature) => {
-          const id = Number(feature.properties.locationid)
-          const record = rankings.get(id)
-
-          return {
-            ...feature,
-            properties: {
-              ...feature.properties,
-              trip_count: record?.trip_count ?? 0,
-              rank: record?.rank ?? 0,
-              has_data: Boolean(record),
-              zone_name: record?.zone_name ?? String(feature.properties.zone ?? 'Unknown zone'),
-              borough: record?.borough ?? String(feature.properties.borough ?? 'Unknown'),
-            },
-          }
-        })
-
-        const enriched: ZoneCollection = {
-          type: 'FeatureCollection',
-          features,
-        }
-
-        // Refresh the selected zone using the newly loaded layer data.
-        setSelected((current) => {
-          if (!current) return current
-
-          const matchingFeature = enriched.features.find(
-            (feature) => Number(feature.properties.locationid) === current.id,
-          )
-
-          if (!matchingFeature) return current
-
-          const properties = matchingFeature.properties
-
-          return {
-            ...current,
-            name: String(properties.zone_name ?? current.name),
-            borough: String(properties.borough ?? current.borough),
-            trips: Number(properties.trip_count ?? 0),
-            rank: Number(properties.rank) || null,
-            hasData: Boolean(properties.has_data),
-          }
-        })
-
-        const maxDemand = Math.max(
-          1,
-          ...payload.data.map((record) => record.trip_count),
-        )
-
-        const source = map.getSource('taxi-zones') as maplibregl.GeoJSONSource | undefined
-
-        if (source) {
-          source.setData(enriched as never)
-        } else {
-          map.addSource('taxi-zones', {
-            type: 'geojson',
-            data: enriched as never,
-          })
-
-          map.addLayer({
-            id: 'zone-fill',
-            type: 'fill',
-            source: 'taxi-zones',
-            paint: {
-              'fill-color': layer === 'Zone rankings'
-                ? [
-                    'case',
-                    ['==', ['get', 'has_data'], false], '#202b38',
-                    ['<=', ['get', 'rank'], 10], '#27c9e8',
-                    ['<=', ['get', 'rank'], 25], '#287fa8',
-                    '#254052',
-                  ]
-                : [
-                    'case',
-                    ['==', ['get', 'has_data'], false], '#202b38',
-                    [
-                      'interpolate',
-                      ['linear'],
-                      ['get', 'trip_count'],
-                      0, '#142536',
-                      maxDemand * 0.15, '#15506a',
-                      maxDemand * 0.4, '#147e9b',
-                      maxDemand * 0.7, '#22b8d2',
-                      maxDemand, '#9bf2ff',
-                    ],
-                  ],
-              'fill-opacity': 0.84,
-            },
-          })
-
-          map.addLayer({
-            id: 'zone-outline',
-            type: 'line',
-            source: 'taxi-zones',
-            paint: {
-              'line-color': '#83b9d0',
-              'line-width': 0.85,
-              'line-opacity': 0.68,
-            },
-          })
-
-          map.addLayer({
-            id: 'zone-selected-outline',
-            type: 'line',
-            source: 'taxi-zones',
-            filter: ['==', ['get', 'locationid'], '__none__'],
-            paint: {
-              'line-color': '#31D7F5',
-              'line-width': 3.5,
-              'line-opacity': 1,
-            },
-          })
-
-          map.on('click', 'zone-fill', (event: maplibregl.MapLayerMouseEvent) => {
-            const feature = event.features?.[0]
-            if (!feature?.properties) return
-
-            const properties = feature.properties
-            const id = Number(properties.locationid)
-
-            const zoneName = String(properties.zone_name ?? properties.zone ?? 'Unknown zone')
-            const borough = String(properties.borough ?? 'Unknown')
-
-            setSelected({
-              id,
-              name: zoneName,
-              borough,
-              trips: Number(properties.trip_count ?? 0),
-              rank: Number(properties.rank) || null,
-              hasData: Boolean(properties.has_data),
-            })
-
-            onZoneSelect?.({ id, name: zoneName, borough })
-
-            map.setFilter('zone-selected-outline', [
-              '==',
-              ['to-number', ['get', 'locationid']],
-              id,
-            ])
-          })
-
-          map.on('mouseenter', 'zone-fill', () => {
-            map.getCanvas().style.cursor = 'pointer'
-          })
-
-          map.on('mouseleave', 'zone-fill', () => {
-            map.getCanvas().style.cursor = ''
-          })
-
-          map.fitBounds(
-            [[-74.27, 40.49], [-73.68, 40.92]],
-            { padding: 35, duration: 900 },
-          )
-        }
-
-        if (layer === 'Zone rankings') {
-          map.setPaintProperty('zone-fill', 'fill-color', [
-            'case',
-            ['==', ['get', 'has_data'], false], '#202b38',
-            ['<=', ['get', 'rank'], 10], '#27c9e8',
-            ['<=', ['get', 'rank'], 25], '#287fa8',
-            '#254052',
-          ])
-        } else {
-          map.setPaintProperty('zone-fill', 'fill-color', [
-            'case',
-            ['==', ['get', 'has_data'], false], '#202b38',
-            [
-              'interpolate',
-              ['linear'],
-              ['get', 'trip_count'],
-              0, '#142536',
-              maxDemand * 0.15, '#15506a',
-              maxDemand * 0.4, '#147e9b',
-              maxDemand * 0.7, '#22b8d2',
-              maxDemand, '#9bf2ff',
-            ],
-          ])
-        }
-
-        setLoading(false)
-      })
-      .catch((cause: unknown) => {
-        if (cause instanceof Error && cause.name !== 'AbortError') {
-          setError(cause.message)
-          setLoading(false)
-        }
-      })
-
-    return () => controller.abort()
-  }, [layer, mapReady, zones, onZoneSelect])
-
-  return (
-    <div className="map-stage real-map-stage">
-      <div className="map-canvas" ref={containerRef} />
-
-      <div className="map-data-status">
-        <span className="map-status-dot" />
-        {loading ? 'LOADING ZONE DATA' : 'JANUARY 2025 | HISTORICAL'}
-      </div>
-
-      {error && <div className="map-error">{error}</div>}
-
-      <div className="map-legend real-map-legend">
-        <span className="legend-gradient" />
-        <span>{layer === 'Zone rankings' ? 'TOP 10' : 'LOW'} </span>
-        <span className="legend-gradient-high" />
-        <span>{layer === 'Zone rankings' ? 'TOP 25' : 'HIGH DEMAND'}</span>
-      </div>
-
-      {selected && (
-        <aside className="zone-inspector">
-          <button
-            className="zone-inspector-close"
-            type="button"
-            onClick={() => {
-              setSelected(null)
-              mapRef.current?.setFilter('zone-selected-outline', [
-                '==',
-                ['get', 'locationid'],
-                '__none__',
-              ])
-            }}
-            aria-label="Close zone details"
-          >
-            x
-          </button>
-          <span className="zone-inspector-label">SELECTED TAXI ZONE</span>
-          <strong>{selected.name}</strong>
-          <span className="zone-inspector-borough">{selected.borough} - Zone {selected.id}</span>
-          {selected.hasData ? (
-            <>
-              <strong className="zone-inspector-trips">
-                {selected.trips.toLocaleString('en-US')}
-              </strong>
-              <span className="zone-inspector-caption">
-                {kindLabel(layer)} trips - January 2025
-              </span>
-              {selected.rank && (
-                <span className="zone-inspector-rank">Rank #{selected.rank}</span>
-              )}
-            </>
-          ) : (
-            <span className="zone-inspector-caption">
-              No {kindLabel(layer).toLowerCase()} records in this dataset
-            </span>
-          )}
-          <button
-            className="zone-inspector-history"
-            type="button"
-            onClick={onViewHistorical}
-          >
-            View historical insights
-          </button>
-        </aside>
-      )}
+  return <div className="zone-map-shell">
+    <div className="map-stage real-map-stage" style={error ? {minHeight: 155, height: 155} : undefined}>
+      <div className="map-canvas" ref={containerRef} style={error ? {visibility:'hidden'} : undefined} />
+      <div className="map-data-status"><span className="map-status-dot" />{loading ? 'LOADING ZONE DATA' : period}</div>
+      {error ? <div role="status" className="map-error">{error}</div> : <div className="map-legend real-map-legend"><span className="legend-gradient" /><span>{layer === 'Zone rankings' ? 'OTHER ZONES' : 'LOW'}</span><span className="legend-gradient-high" /><span>{layer === 'Zone rankings' ? 'TOP 10' : 'HIGH DEMAND'}</span></div>}
+      {!error && selected && <aside className="zone-inspector">
+        <button className="zone-inspector-close" type="button" onClick={() => setSelectedId(null)} aria-label="Close zone details">×</button>
+        <strong>{selected.zone_name}</strong><span className="zone-inspector-borough">{selected.borough} · {selected.location_id}</span>
+        <strong className="zone-inspector-trips">{selected.trip_count.toLocaleString('en-US',{maximumFractionDigits:0})}</strong>
+        <span className="zone-inspector-caption">{kind} · {period}</span>
+        {onViewHistorical && <button className="zone-inspector-history" type="button" onClick={onViewHistorical}>View historical insights</button>}
+      </aside>}
     </div>
-  )
-}
-
-function kindLabel(layer: string) {
-  return layer === 'Dropoff demand' ? 'Drop-off' : 'Pickup'
+    {!error && <button type="button" className="date-selector" onClick={() => setTableOpen(v => !v)} aria-expanded={tableOpen}>{tableOpen ? 'Hide zone table' : 'View zone table'}</button>}
+    {(error || tableOpen) && <div className="zone-table-wrap">
+      <table className="zone-table"><thead><tr><th>Zone</th><th>Borough</th><th>{kind}</th></tr></thead>
+        <tbody>{sorted.map(r => <tr key={r.location_id}><td><button type="button" onClick={() => {setSelectedId(r.location_id); onZoneSelect?.({id:r.location_id,name:r.zone_name,borough:r.borough})}}>{r.zone_name}</button></td><td>{r.borough}</td><td>{r.trip_count.toLocaleString('en-US',{maximumFractionDigits:0})}</td></tr>)}</tbody>
+      </table>{!sorted.length && <p>{loading ? 'Loading…' : 'No matching zone records.'}</p>}
+      {error && selected && onViewHistorical && <button type="button" className="date-selector" onClick={onViewHistorical}>View {selected.zone_name} historical insights</button>}
+    </div>}
+  </div>
 }
 
 export default CityMap

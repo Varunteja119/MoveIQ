@@ -1,4 +1,4 @@
-﻿
+
 from datetime import date
 
 import pandas as pd
@@ -144,8 +144,10 @@ class MoveIQChartService:
             if pd.isna(value):
                 continue
 
-            if group_by == "hour":
+            if metric in {"trip_count", "valid_fare_trips"}:
                 value = int(value)
+            else:
+                value = float(value)
 
             if metric == "average_fare":
                 weight = row["valid_fare_trips"]

@@ -227,6 +227,23 @@ class MoveIQToolbox:
             data=self._records(result),
         )
 
+    def get_forecast_map(self, as_of=None):
+        """UI-only map endpoint: one batch prediction for all active zones."""
+        result = self.forecast.forecast_zones(as_of=as_of)
+        names = self.analytics.get_top_pickup_zones(limit=300).set_index("location_id")["zone_name"]
+        result["zone_name"] = result["zone_id"].map(names.to_dict()).astype(object)
+        result["zone_name"] = result["zone_name"].fillna("Unknown zone")
+        return self._response(
+            tool="forecast_map",
+            source="MoveIQ extended zone demand forecasting model",
+            coverage={
+                "forecast_origin": str(result["forecast_origin"].iloc[0]),
+                "forecast_horizon_hours": 24,
+                "timezone": "America/New_York",
+            },
+            data=self._records(result),
+        )
+
     def get_zone_forecast(self, zone_ids, as_of=None):
         if isinstance(zone_ids, int):
             zone_ids = [zone_ids]
